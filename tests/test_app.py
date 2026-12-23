@@ -206,6 +206,42 @@ class CliTests(RepoCase):
         self.assertEqual(len(diff.splitlines()), 200)
         self.assertIn("f10.txt, f11.txt", err)
 
+    def test_safe_mode_policy_options(self) -> None:
+        self.write("a.txt", "phone 010-1234-5678\nhost 10.0.0.7\nEMP-1234\n" + "z\n" * 30)
+        self.write("b.txt", "x\n")
+        code, _, err = self.run_cli("commit")  # 꺼져 있으면 추가 규칙은 적용되지 않습니다.
+        self.assertIn("010-1234-5678", self.sent_text())
+        self.assertIn("b.txt", self.sent_text())
+        code, _, err = self.run_cli("commit", "--safe-mode", "--safe-files", "1", "--safe-lines", "12",
+                                    "--safe-mask", r"EMP-\d+")
+        self.assertEqual(code, 0, err)
+        sent = self.sent_text()
+        for hidden in ("010-1234-5678", "10.0.0.7", "EMP-1234", "b.txt"):
+            self.assertNotIn(hidden, sent)
+        diff = sent.split("[git diff]\n")[1].split("\n\n[생략 안내]")[0]
+        self.assertEqual(len(diff.splitlines()), 12)
+
+    def test_policy_needs_safe_mode(self) -> None:
+        self.write("a.txt", "2\n")
+        code, _, err = self.run_cli("commit", "--safe-lines", "5")
+        self.assertEqual((code, FakeApi.requests), (1, []))
+        self.assertIn("--safe-mode와 함께", err)
+
+    def test_dry_run_matches_real_request(self) -> None:
+        self.write("a.txt", f"2\n{KEY}\n")
+        with mock.patch("secrets.token_hex", return_value="0000"):
+            _, dry, _ = self.run_cli("commit", "--dry-run")
+            self.assertEqual(FakeApi.requests, [])
+            self.run_cli("commit")
+        body = FakeApi.requests[0]["body"]
+        self.assertTrue(dry.endswith(f"--- contents ---\n{self.sent_text()}\n"))
+        self.assertIn(body["systemInstruction"]["parts"][0]["text"], dry)
+        self.assertNotIn(KEY, dry)
+        del os.environ["AI_API_KEY"]
+        code, out, _ = self.run_cli("commit", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("[git diff]", out)
+
     def test_no_changes(self) -> None:
         del os.environ["AI_API_KEY"]
         code, out, err = self.run_cli("commit")
@@ -272,7 +308,7 @@ class CliTests(RepoCase):
 
     def test_option_ranges(self) -> None:
         for option in (["--temperature", "2.1"], ["--temperature", "nan"], ["--max-tokens", "0"],
-                       ["--model", "a/b"]):
+                       ["--model", "a/b"], ["--safe-files", "0"], ["--safe-mask", "("], ["--safe-mask", "a*"]):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 main.build_parser().parse_args(["commit", *option])
 
@@ -294,6 +330,14 @@ class MaskingTests(unittest.TestCase):
         for text, secret in samples.items():
             with self.subTest(text=text):
                 self.assertNotIn(secret, masking.mask(text)[0])
+
+    def test_safe_patterns(self) -> None:
+        for text, secret in (("tel=01012345678", "0101234"), ("900101-1234567", "900101"),
+                             ("open('/home/minsu/a')", "minsu"), (r"C:\Users\minsu\a", "minsu")):
+            with self.subTest(text=text):
+                self.assertNotIn(secret, masking.mask(text, masking.SAFE_PATTERNS)[0])
+        for text in ("1.2.3", "2026-12-23", "0x0101234567"):
+            self.assertEqual(masking.mask(text, masking.SAFE_PATTERNS), (text, 0))
 
     def test_ordinary_code_is_kept(self) -> None:
         for text in ("max_tokens = 2048", "+@unittest.mock.patch", "token = read_token()",

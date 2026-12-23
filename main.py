@@ -1,6 +1,7 @@
 """Git 변경 사항으로 커밋 메시지나 PR 초안을 만드는 명령줄 프로그램입니다."""
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -52,6 +53,23 @@ def max_tokens_value(text: str) -> int:
     return value
 
 
+def limit_value(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and int(text) >= 1):
+        raise argparse.ArgumentTypeError("1 이상의 정수여야 합니다.")
+    return int(text)
+
+
+def pattern_value(text: str) -> re.Pattern[str]:
+    try:
+        pattern = re.compile(text)
+    except re.error as error:
+        raise argparse.ArgumentTypeError(f"올바른 정규식이 아닙니다: {error}")
+    # 빈 글자에도 맞는 식(예: a*)은 모든 글자 사이에 끼어들므로 막습니다.
+    if pattern.search(""):
+        raise argparse.ArgumentTypeError("빈 글자에도 맞는 정규식은 쓸 수 없습니다.")
+    return pattern
+
+
 def model_value(text: str) -> str:
     # 모델 이름은 주소에 들어가므로 정해진 글자만 허용합니다.
     if not re.fullmatch(r"[A-Za-z0-9._\-]+", text):
@@ -68,7 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--max-tokens", type=max_tokens_value, default=DEFAULT_MAX_TOKENS,
                         help="답변의 최대 토큰 수 (기본 %(default)s)")
     common.add_argument("--safe-mode", action="store_true",
-                        help=f"파일 {SAFE_MAX_FILES}개, diff {SAFE_MAX_LINES}줄까지만 전송")
+                        help="전송량을 제한하고 전화번호, IP 주소 등을 더 가림")
+    common.add_argument("--safe-files", type=limit_value, metavar="N",
+                        help=f"safe mode에서 보낼 최대 파일 수 (기본 {SAFE_MAX_FILES})")
+    common.add_argument("--safe-lines", type=limit_value, metavar="N",
+                        help=f"safe mode에서 보낼 최대 diff 줄 수 (기본 {SAFE_MAX_LINES})")
+    common.add_argument("--safe-mask", type=pattern_value, action="append", metavar="REGEX",
+                        help="safe mode에서 더 가릴 정규식 (여러 번 쓸 수 있음)")
+    common.add_argument("--dry-run", action="store_true", help="API를 부르지 않고 보낼 내용만 출력 (키 필요 없음)")
     common.add_argument("--convention", metavar="FILE", help="팀 컨벤션 JSON 파일 (예: convention.json)")
     common.add_argument("--reason", default="", help="변경 이유 (Why를 쓰는 근거)")
 
@@ -90,8 +115,23 @@ def read_api_key() -> str:
     return key
 
 
+def print_request(args: argparse.Namespace, system_text: str, user_text: str) -> None:
+    """API로 보낼 내용을 그대로 보여 줍니다. 본문은 실제 요청과 같은 함수로 만듭니다."""
+    body = ai_client.build_body(system_text, user_text, args.temperature, args.max_tokens)
+    log("[INFO] AI API 호출 횟수: 0회 (dry run)")
+    print(f"--- Request ---\nmodel: {args.model}\ngenerationConfig: {json.dumps(body['generationConfig'])}\n")
+    print(f"--- systemInstruction ---\n{body['systemInstruction']['parts'][0]['text']}\n")
+    print(f"--- contents ---\n{body['contents'][0]['parts'][0]['text']}")
+
+
 def run(args: argparse.Namespace) -> None:
     """수집 → 가리기 → 요청 → 후처리 → 출력 순서로 진행합니다."""
+    # safe mode 없이 제한만 적으면 적용된 줄 오해할 수 있어 멈춥니다.
+    if not args.safe_mode and (args.safe_files or args.safe_lines or args.safe_mask):
+        raise AppError("--safe-files, --safe-lines, --safe-mask는 --safe-mode와 함께 써야 합니다.")
+    max_files = args.safe_files or SAFE_MAX_FILES
+    max_lines = args.safe_lines or SAFE_MAX_LINES
+    extra = [*masking.SAFE_PATTERNS, *(args.safe_mask or [])] if args.safe_mode else []
     rules = convention.load(args.convention) if args.convention else None
 
     # 1) 명령을 실행한 폴더의 Git 상태를 모읍니다.
@@ -102,15 +142,16 @@ def run(args: argparse.Namespace) -> None:
         return
     log(f"[INFO] Git status 수집 완료: {len(changes)}개 파일 변경 감지")
 
-    # 2) safe mode는 앞에서부터 10개 파일만 고릅니다.
-    selected = changes[:SAFE_MAX_FILES] if args.safe_mode else changes
+    # 2) safe mode는 앞에서부터 정해진 수의 파일만 고릅니다.
+    selected = changes[:max_files] if args.safe_mode else changes
     diff = git_changes.get_diff(root, selected if args.safe_mode else None)
     log(f"[INFO] Git diff 수집 완료: {len(diff.splitlines())}줄")
     branch = git_changes.get_branch(root) if args.command == "pr" else ""
     if branch:
         log(f"[INFO] 현재 브랜치: {branch}")
 
-    api_key = read_api_key()
+    # dry run은 키 없이도 됩니다. 키가 있으면 실제 요청과 똑같이 가리려고 읽습니다.
+    api_key = "" if args.dry_run and not os.environ.get("AI_API_KEY", "").strip() else read_api_key()
 
     # 3) 보내는 모든 글에서 비밀값을 가립니다. 줄을 자르기 전에 가려야 개인 키 블록이 온전히 잡힙니다.
     status = "\n".join(
@@ -119,7 +160,7 @@ def run(args: argparse.Namespace) -> None:
     masked: list[str] = []
     hidden = 0
     for text in (status, diff, branch, args.reason):
-        text, count = masking.mask(text.replace(api_key, masking.MASK))
+        text, count = masking.mask(text.replace(api_key, masking.MASK) if api_key else text, extra)
         masked.append(text)
         hidden += count
     status, diff, branch, reason = masked
@@ -130,13 +171,13 @@ def run(args: argparse.Namespace) -> None:
     notes: list[str] = []
     if args.safe_mode:
         if len(changes) > len(selected):
-            names = ", ".join(c.path for c in changes[SAFE_MAX_FILES:])
+            names = ", ".join(c.path for c in changes[max_files:])
             notes.append(f"파일 {len(changes) - len(selected)}개 제외")
             log(f"[WARN] safe mode: 제외한 파일: {names}")
         lines = diff.splitlines()
-        if len(lines) > SAFE_MAX_LINES:
-            diff = "\n".join(lines[:SAFE_MAX_LINES])
-            notes.append(f"diff {len(lines)}줄 중 뒤의 {len(lines) - SAFE_MAX_LINES}줄 제외")
+        if len(lines) > max_lines:
+            diff = "\n".join(lines[:max_lines])
+            notes.append(f"diff {len(lines)}줄 중 뒤의 {len(lines) - max_lines}줄 제외")
         for note in notes:
             log(f"[WARN] safe mode: {note}")
 
@@ -145,6 +186,9 @@ def run(args: argparse.Namespace) -> None:
     system_text = prompt.system_prompt(args.command, rules.rules(args.command) if rules else "")
     if rules:
         log(f"[INFO] 컨벤션 적용: {args.convention}")
+    if args.dry_run:
+        print_request(args, system_text, user_text)
+        return
     log("[INFO] AI API 요청 중...")
     try:
         answer, finish = ai_client.generate(

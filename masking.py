@@ -1,6 +1,7 @@
 """AI API로 보내기 전에 비밀로 보이는 문자열을 가립니다."""
 
 import re
+from collections.abc import Sequence
 
 MASK = "[MASKED]"
 
@@ -44,6 +45,15 @@ ASSIGNMENT = re.compile(
 EMAIL = re.compile(r"\b[A-Za-z0-9_][\w.+\-]*@[\w\-]+(?:\.[\w\-]+)*\.[A-Za-z]{2,}")
 
 
+# safe mode에서만 더 가립니다. 버전 번호나 예제 주소까지 가릴 수 있어 기본으로는 켜지 않습니다.
+SAFE_PATTERNS = [
+    re.compile(r"(?<![\w-])01[016789][- ]?\d{3,4}[- ]?\d{4}(?![\w-])"),  # 휴대전화 번호
+    re.compile(r"(?<![\w-])\d{6}-[1-8]\d{6}(?![\w-])"),  # 주민등록번호 모양
+    re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)"),  # IPv4 주소
+    re.compile(r"(?<=/home/)[^/\s\"']+|(?<=/Users/)[^/\s\"']+|(?<=\\Users\\)[^\\\s\"']+"),  # 경로 속 사용자 이름
+]
+
+
 def _mask_value(match: re.Match[str]) -> str:
     """따옴표는 남기고 값만 바꿉니다."""
     value = match["value"]
@@ -51,8 +61,8 @@ def _mask_value(match: re.Match[str]) -> str:
     return f"{match['head']}{quote}{MASK}{quote}"
 
 
-def mask(text: str) -> tuple[str, int]:
-    """가린 문자열과 가린 개수를 돌려줍니다."""
+def mask(text: str, extra: Sequence[re.Pattern[str]] = ()) -> tuple[str, int]:
+    """가린 문자열과 가린 개수를 돌려줍니다. extra는 추가로 가릴 정규식입니다."""
     total = 0
     # 큰 덩어리(개인 키)부터 가려야 안쪽 일부만 바뀌는 일이 없습니다.
     rules = [
@@ -61,6 +71,7 @@ def mask(text: str) -> tuple[str, int]:
         (BEARER, r"\g<1>" + MASK),
         (URL_PASSWORD, r"\g<1>" + MASK),
         (EMAIL, MASK),
+        *((pattern, MASK) for pattern in extra),
     ]
     for pattern, replacement in rules:
         text, count = pattern.subn(replacement, text)

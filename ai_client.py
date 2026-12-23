@@ -21,15 +21,20 @@ HINTS = {
 }
 
 
-def generate(
-    api_key: str, model: str, system: str, user: str, temperature: float, max_tokens: int
-) -> tuple[str, str]:
-    """요청을 보내고 (답변, 종료 이유)를 돌려줍니다. 다시 시도하지 않습니다."""
-    body = {
+def build_body(system: str, user: str, temperature: float, max_tokens: int) -> dict[str, Any]:
+    """보낼 JSON 본문입니다. --dry-run도 이 함수를 써서 실제 요청과 같은 내용을 보여 줍니다."""
+    return {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
     }
+
+
+def generate(
+    api_key: str, model: str, system: str, user: str, temperature: float, max_tokens: int
+) -> tuple[str, str]:
+    """요청을 보내고 (답변, 종료 이유)를 돌려줍니다. 다시 시도하지 않습니다."""
+    body = build_body(system, user, temperature, max_tokens)
     # 키는 주소가 아니라 헤더에 넣어 기록에 남지 않게 합니다.
     request = urllib.request.Request(
         f"{API_BASE}/models/{model}:generateContent",
