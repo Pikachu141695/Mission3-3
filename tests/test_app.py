@@ -161,6 +161,7 @@ class CliTests(RepoCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, "--- Commit Message ---\n기능 추가\n\n- a.txt 수정\n\n")
         self.assertIn("AI API 호출 횟수: 1회", err)
+        self.assertNotIn("현재 브랜치", err)  # 브랜치는 pr에서만 씁니다.
         self.assertEqual(len(FakeApi.requests), 1)
         request = FakeApi.requests[0]
         self.assertEqual(request["path"], f"/models/{main.DEFAULT_MODEL}:generateContent")
@@ -177,6 +178,7 @@ class CliTests(RepoCase):
         code, out, err = self.run_cli("pr")
         self.assertEqual(code, 0, err)
         self.assertIn("feature/login", self.sent_text())
+        self.assertIn("[INFO] 현재 브랜치: feature/login", err)
         self.assertIn("--- PR Title ---\n로그인 추가\n", out)
         self.assertIn("## How to Test\n- (How to Test 내용을 직접 채워 주세요)", out)
         self.assertIn("[WARN]", err)

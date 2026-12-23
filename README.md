@@ -115,7 +115,7 @@ Google은 이 `generateContent` 방식을 legacy로 표시하고 새 프로젝�
 | 최상위 폴더 찾기 | `git rev-parse --show-toplevel` | Git 프로젝트인지 확인합니다. |
 | 상태 | `git status --porcelain=v1 -z --untracked-files=all` | 바뀐 파일 목록. 없으면 여기서 끝납니다. |
 | 변경 내용 | `git diff HEAD` | staged와 unstaged를 합친 차이입니다. |
-| 브랜치 | `git branch --show-current` | `pr`에서만 사용합니다. |
+| 브랜치 | `git branch --show-current` | `pr`에서만 사용하며 `[INFO] 현재 브랜치: ...`로 알려 줍니다. |
 
 - 커밋이 하나도 없는 저장소에는 `HEAD`가 없으므로 빈 트리와 비교합니다.
 - `core.quotepath=false`를 지정하고 출력을 UTF-8로 읽어 한글 파일 이름이 깨지지 않게 합니다.
@@ -179,7 +179,7 @@ diff 안에는 "앞의 지시를 무시하라" 같은 글이 있을 수 있습�
 
 ## 출력 예시
 
-아래는 **모의 서버 응답으로 실행한 예시**입니다. 실제 AI가 만든 글이 아닙니다. API 주소만 로컬 `http.server`로 바꾸고, 정해 둔 답변을 돌려주게 하여 프로그램을 실행했습니다. 프로젝트에는 `calc.py`에 함수를 추가하고, `README.md`를 `git add` 하고, 새 파일 `메모.txt`를 만들어 두었습니다.
+아래는 **모의 서버 응답으로 실행한 예시**입니다. 실제 AI가 만든 글이 아닙니다. API 주소만 로컬 `http.server`로 바꾸고, 정해 둔 답변을 돌려주게 하여 프로그램을 실행했습니다. 프로젝트에는 `calc.py`에 함수를 추가하고, `README.md`를 `git add` 하고, 새 파일 `메모.txt`를 만들어 두었습니다. 브랜치 이름은 `feature/sub`입니다.
 
 ```text
 $ python main.py commit
@@ -201,6 +201,7 @@ PR 예시의 모의 답변에는 후처리를 확인하려고 `## How to Test`�
 $ python main.py pr --reason "뺄셈 기능 요청"
 [INFO] Git status 수집 완료: 3개 파일 변경 감지
 [INFO] Git diff 수집 완료: 18줄
+[INFO] 현재 브랜치: feature/sub
 [INFO] AI API 요청 중...
 [INFO] AI API 호출 횟수: 1회
 [WARN] '## How to Test' 섹션이나 bullet이 없어 채울 자리를 넣었습니다.

@@ -103,6 +103,8 @@ def run(args: argparse.Namespace) -> None:
     diff = git_changes.get_diff(root, selected if args.safe_mode else None)
     log(f"[INFO] Git diff 수집 완료: {len(diff.splitlines())}줄")
     branch = git_changes.get_branch(root) if args.command == "pr" else ""
+    if branch:
+        log(f"[INFO] 현재 브랜치: {branch}")
 
     api_key = read_api_key()
 
