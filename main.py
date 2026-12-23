@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import ai_client
+import convention
 import formatter
 import git_changes
 import masking
@@ -68,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="답변의 최대 토큰 수 (기본 %(default)s)")
     common.add_argument("--safe-mode", action="store_true",
                         help=f"파일 {SAFE_MAX_FILES}개, diff {SAFE_MAX_LINES}줄까지만 전송")
+    common.add_argument("--convention", metavar="FILE", help="팀 컨벤션 JSON 파일 (예: convention.json)")
     common.add_argument("--reason", default="", help="변경 이유 (Why를 쓰는 근거)")
 
     parser = argparse.ArgumentParser(prog="main.py", description="Git 변경 사항으로 커밋/PR 초안을 만듭니다.")
@@ -90,6 +92,8 @@ def read_api_key() -> str:
 
 def run(args: argparse.Namespace) -> None:
     """수집 → 가리기 → 요청 → 후처리 → 출력 순서로 진행합니다."""
+    rules = convention.load(args.convention) if args.convention else None
+
     # 1) 명령을 실행한 폴더의 Git 상태를 모읍니다.
     root = git_changes.find_root(Path.cwd())
     changes = git_changes.get_status(root)
@@ -138,10 +142,13 @@ def run(args: argparse.Namespace) -> None:
 
     # 5) 실행마다 API는 정확히 한 번만 호출합니다.
     user_text = prompt.user_prompt(status, diff, branch, reason, ", ".join(notes))
+    system_text = prompt.system_prompt(args.command, rules.rules(args.command) if rules else "")
+    if rules:
+        log(f"[INFO] 컨벤션 적용: {args.convention}")
     log("[INFO] AI API 요청 중...")
     try:
         answer, finish = ai_client.generate(
-            api_key, args.model, prompt.system_prompt(args.command), user_text,
+            api_key, args.model, system_text, user_text,
             args.temperature, args.max_tokens,
         )
     finally:
@@ -153,10 +160,10 @@ def run(args: argparse.Namespace) -> None:
 
     # 6) 규칙에 맞게 고친 뒤 출력합니다. 커밋이나 PR은 만들지 않습니다.
     if args.command == "commit":
-        message, warnings = formatter.format_commit(answer)
+        message, warnings = formatter.format_commit(answer, rules)
         sections = [("Commit Message", message)]
     else:
-        title, body, warnings = formatter.format_pr(answer)
+        title, body, warnings = formatter.format_pr(answer, rules)
         sections = [("PR Title", title), ("PR Body", body)]
     for warning in warnings:
         log(f"[WARN] {warning}")

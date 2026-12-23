@@ -26,9 +26,10 @@ FORMATS = {
 }
 
 
-def system_prompt(kind: str) -> str:
-    """역할, 규칙, 출력 형식을 담은 지시문입니다."""
-    return f"{COMMON_RULES}\n\n{FORMATS[kind]}"
+def system_prompt(kind: str, convention_rules: str = "") -> str:
+    """역할, 규칙, 출력 형식을 담은 지시문입니다. 컨벤션이 있으면 뒤에 붙입니다."""
+    parts = [COMMON_RULES, FORMATS[kind], convention_rules]
+    return "\n\n".join(part for part in parts if part)
 
 
 def user_prompt(status: str, diff: str, branch: str = "", reason: str = "", note: str = "") -> str:

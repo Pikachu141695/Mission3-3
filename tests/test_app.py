@@ -15,6 +15,7 @@ from typing import Any
 from unittest import mock
 
 import ai_client
+import convention
 import formatter
 import git_changes
 import main
@@ -325,6 +326,39 @@ class FormatterTests(unittest.TestCase):
         self.assertIn("## What\n- 내용", body)
         self.assertIn("## How to Test\n- ", body)
         self.assertEqual(len(warnings), 3)
+
+
+class ConventionTests(RepoCase):
+    FILE = str(PROJECT / "convention.json")
+
+    def test_prompt_and_checklist(self) -> None:
+        self.write("a.txt", "1\n")
+        self.set_reply(answer("Feat (main) : 값 추가\n\n## Why\n- 이유\n## What\n- 내용\n## How to Test\n- 실행"))
+        code, out, err = self.run_cli("pr", "--convention", self.FILE)
+        self.assertEqual(code, 0, err)
+        system = FakeApi.requests[-1]["body"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("- fix: 오류 수정", system)
+        self.assertIn("--- PR Title ---\nfeat(main): 값 추가\n", out)
+        self.assertIn("## Checklist\n- [ ] 단위 시험", out)
+        self.assertNotIn("팀 컨벤션", prompt.system_prompt("pr"))
+
+    def test_title_checks(self) -> None:
+        rules = convention.Convention({"feat": "새 기능"}, "required")
+        self.assertEqual(rules.check_title("feat(a): 내용"), [])
+        self.assertIn("범위", rules.check_title("feat: 내용")[0])
+        message, warnings = formatter.format_commit("값 추가", rules)
+        self.assertEqual(message, "값 추가")  # 종류를 지어내지 않습니다.
+        self.assertIn("feat", warnings[0])
+
+    def test_bad_file_stops_before_call(self) -> None:
+        self.write("a.txt", "1\n")
+        for text in ("{", "[]", '{"commit": {"types": {}}}', '{"commit": {"types": {"feat": "x"}, "scopes": 1}}'):
+            with self.subTest(text=text):
+                self.write("c.json", text)
+                code, _, err = self.run_cli("commit", "--convention", str(self.repo / "c.json"))
+                self.assertEqual(code, 1)
+                self.assertIn("[ERROR] 컨벤션 파일", err)
+        self.assertEqual(FakeApi.requests, [])
 
 
 class PromptTests(unittest.TestCase):

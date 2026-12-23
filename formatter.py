@@ -2,6 +2,8 @@
 
 import re
 
+from convention import Convention
+
 COMMIT_TITLE_MAX = 72
 COMMIT_TITLE_RECOMMENDED = 50
 PR_TITLE_MAX = 80
@@ -38,7 +40,7 @@ def shorten(title: str, limit: int) -> str:
     return cut[:limit].rstrip(" ,:;-(")
 
 
-def format_commit(text: str) -> tuple[str, list[str]]:
+def format_commit(text: str, convention: Convention | None = None) -> tuple[str, list[str]]:
     """(커밋 메시지, 경고 목록)을 돌려줍니다."""
     warnings: list[str] = []
     lines = clean_lines(text)
@@ -46,6 +48,9 @@ def format_commit(text: str) -> tuple[str, list[str]]:
     if not title:
         title = "변경 사항 반영"
         warnings.append("제목이 없어 기본 제목을 넣었습니다. 직접 고쳐 주세요.")
+    if convention:
+        title = convention.fix_title(title)
+        warnings += convention.check_title(title)
     if len(title) > COMMIT_TITLE_MAX:
         title = shorten(title, COMMIT_TITLE_MAX)
         warnings.append(f"커밋 제목이 {COMMIT_TITLE_MAX}자를 넘어 줄였습니다.")
@@ -68,7 +73,7 @@ def format_commit(text: str) -> tuple[str, list[str]]:
     return message, warnings
 
 
-def format_pr(text: str) -> tuple[str, str, list[str]]:
+def format_pr(text: str, convention: Convention | None = None) -> tuple[str, str, list[str]]:
     """(PR 제목, PR 본문, 경고 목록)을 돌려줍니다."""
     warnings: list[str] = []
     lines = clean_lines(text)
@@ -79,6 +84,9 @@ def format_pr(text: str) -> tuple[str, str, list[str]]:
     if not title:
         title = "변경 사항 반영"
         warnings.append("PR 제목이 없어 기본 제목을 넣었습니다. 직접 고쳐 주세요.")
+    if convention:
+        title = convention.fix_title(title)
+        warnings += convention.check_title(title)
     if len(title) > PR_TITLE_MAX:
         title = shorten(title, PR_TITLE_MAX)
         warnings.append(f"PR 제목이 {PR_TITLE_MAX}자를 넘어 줄였습니다.")
@@ -105,4 +113,6 @@ def format_pr(text: str) -> tuple[str, str, list[str]]:
             content = (content + "\n" if content else "") + f"- ({name} 내용을 직접 채워 주세요)"
             warnings.append(f"'## {name}' 섹션이나 bullet이 없어 채울 자리를 넣었습니다.")
         blocks.append(f"## {name}\n{content}")
+    if convention and convention.checklist:
+        blocks.append(convention.checklist_block())
     return title, "\n\n".join(blocks), warnings
